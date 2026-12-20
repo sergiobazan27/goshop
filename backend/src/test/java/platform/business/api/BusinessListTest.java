@@ -8,6 +8,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -30,6 +32,11 @@ import platform.business.infrastructure.persistence.BusinessRepository;
 import platform.membership.infrastructure.persistence.MembershipRepository;
 import platform.membership.infrastructure.persistence.MembershipEntity;
 import platform.membership.domain.MembershipRole;
+import platform.plan.infrastructure.persistence.PlanEntity;
+import platform.plan.infrastructure.persistence.PlanRepository;
+import platform.subscription.infrastructure.persistence.SubscriptionEntity;
+import platform.subscription.infrastructure.persistence.SubscriptionRepository;
+import platform.subscription.infrastructure.persistence.SubscriptionTerms;
 
 /** HTTP and queries run against disposable PostgreSQL, never the Compose development database. */
 @QuarkusTest
@@ -38,12 +45,16 @@ class BusinessListTest {
   @TestHTTPResource URI baseUri;
   @Inject BusinessRepository businesses;
   @Inject MembershipRepository memberships;
+  @Inject PlanRepository plans;
+  @Inject SubscriptionRepository subscriptions;
   private UUID businessId;
   private final HttpClient client = HttpClient.newHttpClient();
 
   @BeforeEach
   void seed() {
     QuarkusTransaction.requiringNew().run(() -> {
+      subscriptions.deleteAll();
+      plans.deleteAll();
       memberships.deleteAll();
       businesses.deleteAll();
       for (String name : new String[] {"Café Olivo", "CAFÉ Norte", "Pan 100%", "Pan 100A", "Mesa_1", "MesaA1"}) {
@@ -80,6 +91,10 @@ class BusinessListTest {
       membership.role = MembershipRole.OWNER;
       memberships.persist(membership);
     });
+    var unsubscribed = getPath("api/me/owner-check");
+    assertEquals(403, unsubscribed.statusCode(), unsubscribed.body());
+    assertTrue(unsubscribed.body().contains("Subscription.Required"));
+    subscribe(businessId);
     assertEquals(200, getPath("api/me/owner-check").statusCode());
     var suspended = changeStatus(businessId, "{\"status\":\"SUSPENDED\"}");
     assertEquals(200, suspended.statusCode(), suspended.body());
@@ -111,6 +126,29 @@ class BusinessListTest {
     var missing = changeStatus(UUID.randomUUID(), "{\"status\":\"ACTIVE\"}");
     assertEquals(404, missing.statusCode(), missing.body());
     assertTrue(missing.body().contains("Business.NotFound"));
+  }
+
+  private void subscribe(UUID id) {
+    QuarkusTransaction.requiringNew().run(() -> {
+      var plan = new PlanEntity();
+      plan.name = "Plan de prueba";
+      plan.maxTables = 10;
+      plan.maxUsers = 5;
+      plan.maxProducts = 50;
+      plans.persist(plan);
+      var terms = new SubscriptionTerms();
+      terms.plan = plan;
+      terms.planName = plan.name;
+      terms.maxTables = plan.maxTables;
+      terms.maxUsers = plan.maxUsers;
+      terms.maxProducts = plan.maxProducts;
+      terms.startsAt = Instant.now().minus(Duration.ofDays(1));
+      terms.expiresAt = Instant.now().plus(Duration.ofDays(30));
+      var subscription = new SubscriptionEntity();
+      subscription.business = businesses.findById(id);
+      subscription.terms = terms;
+      subscriptions.persist(subscription);
+    });
   }
 
   private HttpResponse<String> changeStatus(UUID id, String body) throws Exception {
