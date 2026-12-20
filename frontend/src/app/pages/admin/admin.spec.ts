@@ -209,7 +209,7 @@ describe('Panel de administración', () => {
     page.applyFilters();
     flushList([createdBusiness]);
     fixture.detectChanges();
-    fixture.nativeElement.querySelector('tbody button').click();
+    fixture.nativeElement.querySelector('tbody button[aria-label^="Suspender"]').click();
     fixture.detectChanges();
     const dialog = page.statusDialog();
     http.expectNone((request) => request.method === 'PUT');
@@ -235,7 +235,9 @@ describe('Panel de administración', () => {
     page.clearFilters();
     flushList([suspended]);
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('tbody button').textContent).toContain('Reactivar');
+    expect(
+      fixture.nativeElement.querySelector('tbody button[aria-label^="Reactivar"]').textContent,
+    ).toContain('Reactivar');
     dialog.open(suspended);
     dialog.confirm();
     const reactivate = http.expectOne(`${endpoint}/business-id/status`);
